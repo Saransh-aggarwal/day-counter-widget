@@ -3,8 +3,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"syscall"
 	"time"
 	"unsafe"
@@ -254,6 +257,16 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 }
 
 func main() {
+	runtime.LockOSThread()
+	initCOM()
+	defer uninitCOM()
+
+	defer func() {
+		if r := recover(); r != nil {
+			logAndShowError("Day Counter Widget Panic", fmt.Sprintf("%v\n\n%s", r, string(debug.Stack())))
+		}
+	}()
+
 	enableDPIAwareness()
 
 	mutex, ok := acquireSingleInstance(singleMutexName)
@@ -313,8 +326,8 @@ func main() {
 	}
 	initX, initY = ClampWindowRect(initX, initY, initW, initH, wa.left, wa.top, wa.right, wa.bottom)
 
-	hwnd, _, _ := procCreateWindowExW.Call(
-		wsExToolWindow|wsExNoActivate,
+	hwnd, _, err := procCreateWindowExW.Call(
+		wsExToolWindow,
 		uintptr(unsafe.Pointer(classNamePtr)),
 		uintptr(unsafe.Pointer(windowTitlePtr)),
 		wsPopup|wsClipChildren|wsClipSiblings,
@@ -328,6 +341,7 @@ func main() {
 		0,
 	)
 	if hwnd == 0 {
+		logAndShowError("Window Creation Failed", fmt.Sprintf("CreateWindowExW failed: %v", err))
 		return
 	}
 	app.hwnd = hwnd
@@ -349,6 +363,10 @@ func main() {
 	procUpdateWindow.Call(hwnd)
 
 	app.wv = newWebViewHost(hwnd, app.handleJSMessage)
+	if app.wv == nil {
+		logAndShowError("WebView2 Failed", "Could not initialize Microsoft Edge WebView2 runtime.")
+		return
+	}
 	app.tray = newTrayManager(hwnd)
 
 	procSetTimer.Call(hwnd, trimTimerID, trimTimerMs, 0)

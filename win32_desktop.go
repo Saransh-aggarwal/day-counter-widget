@@ -3,7 +3,11 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,7 +18,11 @@ var (
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
 	psapi    = windows.NewLazySystemDLL("psapi.dll")
+	ole32    = windows.NewLazySystemDLL("ole32.dll")
 
+	procCoInitializeEx                = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize                = ole32.NewProc("CoUninitialize")
+	procMessageBoxW                   = user32.NewProc("MessageBoxW")
 	procRegisterClassExW              = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW               = user32.NewProc("CreateWindowExW")
 	procDefWindowProcW                = user32.NewProc("DefWindowProcW")
@@ -200,6 +208,40 @@ func enableDPIAwareness() {
 	if procSetProcessDPIAware.Find() == nil {
 		procSetProcessDPIAware.Call()
 	}
+}
+
+const coinitApartmentThreaded = 0x2
+
+func initCOM() {
+	if procCoInitializeEx.Find() == nil {
+		procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	}
+}
+
+func uninitCOM() {
+	if procCoUninitialize.Find() == nil {
+		procCoUninitialize.Call()
+	}
+}
+
+func logAndShowError(title, msg string) {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "DayCounterWidget")
+	_ = os.MkdirAll(dir, 0o755)
+	logPath := filepath.Join(dir, "error.log")
+	line := fmt.Sprintf("[%s] %s: %s\n", time.Now().Format(time.RFC3339), title, msg)
+	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		_, _ = f.WriteString(line)
+		_ = f.Close()
+	}
+
+	tPtr, _ := syscall.UTF16PtrFromString(title)
+	mPtr, _ := syscall.UTF16PtrFromString(msg + "\n\nLog: " + logPath)
+	const mbIconError = 0x00000010
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(mPtr)), uintptr(unsafe.Pointer(tPtr)), mbIconError)
 }
 
 func acquireSingleInstance(name string) (uintptr, bool) {

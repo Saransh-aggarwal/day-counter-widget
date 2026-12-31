@@ -67,12 +67,19 @@ func newWebViewHost(hwnd uintptr, onMessage func(msg hostIncomingMessage)) *edge
 		trimWorkingSet()
 	}
 
-	wv.SetBackgroundColour(0, 0, 0, 0)
+	wv.SetErrorCallback(func(err error) {
+		if err != nil {
+			logAndShowError("WebView2 Error", err.Error())
+		}
+	})
+
 	if !wv.Embed(hwnd) {
 		return nil
 	}
 
+	wv.SetBackgroundColour(0, 0, 0, 0)
 	wv.Resize()
+	_ = wv.Show()
 	wv.NavigateToString(embeddedUIHTML)
 	return wv
 }
