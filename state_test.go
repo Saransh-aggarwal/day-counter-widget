@@ -32,7 +32,7 @@ func TestNormalizeState(t *testing.T) {
 
 	s := AppState{
 		ActiveIndex: 99,
-		Opacity:     10,
+		Opacity:     -10,
 		Units:       UnitsConfig{},
 		Events:      nil,
 	}
@@ -64,8 +64,8 @@ func TestNormalizeState(t *testing.T) {
 	s.ActiveIndex = -5
 	s.Opacity = 0
 	NormalizeState(&s, now)
-	if s.Opacity != DefOpacity {
-		t.Errorf("expected zero opacity defaulted to %d, got %d", DefOpacity, s.Opacity)
+	if s.Opacity != 0 {
+		t.Errorf("expected explicit zero opacity preserved, got %d", s.Opacity)
 	}
 	if s.ActiveIndex != 0 {
 		t.Errorf("expected negative activeIndex clamped to 0, got %d", s.ActiveIndex)

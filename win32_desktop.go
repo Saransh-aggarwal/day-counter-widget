@@ -19,10 +19,14 @@ var (
 	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
 	psapi    = windows.NewLazySystemDLL("psapi.dll")
 	ole32    = windows.NewLazySystemDLL("ole32.dll")
+	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
 
 	procCoInitializeEx                = ole32.NewProc("CoInitializeEx")
 	procCoUninitialize                = ole32.NewProc("CoUninitialize")
 	procMessageBoxW                   = user32.NewProc("MessageBoxW")
+	procGetDC                         = user32.NewProc("GetDC")
+	procReleaseDC                     = user32.NewProc("ReleaseDC")
+	procGetPixel                      = gdi32.NewProc("GetPixel")
 	procRegisterClassExW              = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW               = user32.NewProc("CreateWindowExW")
 	procDefWindowProcW                = user32.NewProc("DefWindowProcW")
@@ -108,13 +112,17 @@ const (
 
 	monitorDefaultToNearest = 2
 
-	dwmwaUseImmersiveDarkMode    = 20
-	dwmwaWindowCornerPreference  = 33
-	dwmwaSystemBackdropType      = 38
-	dwmwcpRound                  = 2
-	dwmsbtTransientWindow        = 3 // Acrylic
+	dwmwaUseImmersiveDarkMode   = 20
+	dwmwaWindowCornerPreference = 33
+	dwmwaBorderColor            = 34
+	dwmwaSystemBackdropType     = 38
+	dwmwcpRound                 = 2
+	dwmwaColorNone              = uint32(0xFFFFFFFE)
+	dwmsbtNone                  = 1
+	dwmsbtTransientWindow       = 3 // Acrylic
 
-	wcaAccentPolicy             = 19
+	wcaAccentPolicy               = 19
+	accentDisabled                = 0
 	accentEnableAcrylicBlurBehind = 4
 
 	idcArrow = 32512
@@ -343,20 +351,35 @@ func sendToBottom(hwnd uintptr) {
 	procSetWindowPos.Call(hwnd, hwndBottom, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 }
 
-func applyAcrylicEffects(hwnd uintptr) {
+func setImmersiveDarkMode(hwnd uintptr, dark bool) {
+	if procDwmSetWindowAttribute.Find() != nil {
+		return
+	}
+	v := int32(0)
+	if dark {
+		v = 1
+	}
+	procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&v)), unsafe.Sizeof(v))
+}
+
+func applyAcrylicEffects(hwnd uintptr, opacity int) {
 	if procDwmExtendFrameIntoClientArea.Find() == nil {
 		m := margins{leftWidth: -1, rightWidth: -1, topHeight: -1, bottomHeight: -1}
 		procDwmExtendFrameIntoClientArea.Call(hwnd, uintptr(unsafe.Pointer(&m)))
 	}
 
 	if procDwmSetWindowAttribute.Find() == nil {
-		dark := int32(1)
-		procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
-
 		corner := int32(dwmwcpRound)
 		procDwmSetWindowAttribute.Call(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner))
 
+		// Hide default DWM 1px outline so the rounded CSS border sits flush with the window corner.
+		noBorder := dwmwaColorNone
+		procDwmSetWindowAttribute.Call(hwnd, dwmwaBorderColor, uintptr(unsafe.Pointer(&noBorder)), unsafe.Sizeof(noBorder))
+
 		backdrop := int32(dwmsbtTransientWindow)
+		if opacity <= 0 {
+			backdrop = int32(dwmsbtNone)
+		}
 		hr, _, _ := procDwmSetWindowAttribute.Call(hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), unsafe.Sizeof(backdrop))
 		if hr == 0 {
 			return
@@ -365,10 +388,16 @@ func applyAcrylicEffects(hwnd uintptr) {
 
 	// Fallback for Windows 10 / older Windows 11 builds
 	if procSetWindowCompositionAttribute.Find() == nil {
+		state := int32(accentEnableAcrylicBlurBehind)
+		alpha := uint32((opacity * 255) / 100)
+		if opacity <= 0 {
+			state = int32(accentDisabled)
+			alpha = 0
+		}
 		pol := accentPolicy{
-			accentState:   accentEnableAcrylicBlurBehind,
+			accentState:   state,
 			accentFlags:   2,
-			gradientColor: 0xAA181C26, // ABGR dark translucent tint
+			gradientColor: (alpha << 24) | 0x00181C26, // ABGR dark translucent tint
 		}
 		data := windowCompositionAttribData{
 			attrib: wcaAccentPolicy,
@@ -377,6 +406,66 @@ func applyAcrylicEffects(hwnd uintptr) {
 		}
 		procSetWindowCompositionAttribute.Call(hwnd, uintptr(unsafe.Pointer(&data)))
 	}
+}
+
+// sampleBackgroundLuminance estimates the brightness (0.0 dark .. 1.0 light) of
+// the desktop around the widget by sampling perimeter pixels just outside hwnd.
+func sampleBackgroundLuminance(hwnd uintptr) float64 {
+	if procGetDC.Find() != nil || procReleaseDC.Find() != nil || procGetPixel.Find() != nil {
+		return -1
+	}
+	hdc, _, _ := procGetDC.Call(0)
+	if hdc == 0 {
+		return -1
+	}
+	defer procReleaseDC.Call(0, hdc)
+
+	r := getWindowRect(hwnd)
+	w := r.right - r.left
+	h := r.bottom - r.top
+	if w <= 0 || h <= 0 {
+		return -1
+	}
+
+	const offset = 6
+	pts := []point{
+		// Top strip
+		{r.left + w/6, r.top - offset},
+		{r.left + w/2, r.top - offset},
+		{r.left + (5*w)/6, r.top - offset},
+		// Bottom strip
+		{r.left + w/6, r.bottom + offset},
+		{r.left + w/2, r.bottom + offset},
+		{r.left + (5*w)/6, r.bottom + offset},
+		// Left strip
+		{r.left - offset, r.top + h/4},
+		{r.left - offset, r.top + h/2},
+		{r.left - offset, r.top + (3*h)/4},
+		// Right strip
+		{r.right + offset, r.top + h/4},
+		{r.right + offset, r.top + h/2},
+		{r.right + offset, r.top + (3*h)/4},
+	}
+
+	const clrInvalid = 0xFFFFFFFF
+	sum := 0.0
+	count := 0.0
+	for _, pt := range pts {
+		colorRef, _, _ := procGetPixel.Call(hdc, uintptr(pt.x), uintptr(pt.y))
+		c := uint32(colorRef)
+		if c == clrInvalid {
+			continue
+		}
+		red := float64(c&0xFF) / 255.0
+		green := float64((c>>8)&0xFF) / 255.0
+		blue := float64((c>>16)&0xFF) / 255.0
+		sum += 0.2126*red + 0.7152*green + 0.0722*blue
+		count += 1.0
+	}
+	if count == 0 {
+		return -1
+	}
+	return sum / count
 }
 
 func trimWorkingSet() {

@@ -32,6 +32,7 @@ type appController struct {
 	currentWidth     int32
 	currentHeight    int32
 	dpi              uint32
+	lastOpacityZero  bool
 }
 
 var app *appController
@@ -67,11 +68,33 @@ func (a *appController) clampAndMove(x, y, w, h int32) {
 	}
 }
 
+func (a *appController) pushBackgroundLuminance() {
+	lum := sampleBackgroundLuminance(a.hwnd)
+	if lum < 0 {
+		return
+	}
+	isLight := a.state.AutoContrast && a.state.Opacity < 55 && lum > 0.52
+	setImmersiveDarkMode(a.hwnd, !isLight)
+	pushToJS(a.wv, map[string]any{
+		"type": "bgLuminance",
+		"lum":  lum,
+	})
+}
+
+func (a *appController) syncBackdropIfNeeded(opacity int) {
+	isZero := opacity <= 0
+	if isZero != a.lastOpacityZero {
+		a.lastOpacityZero = isZero
+		applyAcrylicEffects(a.hwnd, opacity)
+	}
+}
+
 func (a *appController) handleResetPosition() {
 	x, y := a.defaultPosition(a.currentWidth, a.currentHeight)
 	a.state.Pos = WindowPos{X: x, Y: y, HasPos: true}
 	procSetWindowPos.Call(a.hwnd, hwndBottom, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoActivate)
 	a.save()
+	a.pushBackgroundLuminance()
 }
 
 func (a *appController) pushFlags() {
@@ -94,12 +117,14 @@ func (a *appController) handleJSMessage(msg hostIncomingMessage) {
 			"state":   a.state,
 			"startup": a.startupEnabled,
 		})
+		a.pushBackgroundLuminance()
 	case "saveState":
 		if msg.State != nil {
 			msg.State.Initialized = a.state.Initialized
 			msg.State.Pos = a.state.Pos
 			NormalizeState(msg.State, time.Now())
 			a.state = *msg.State
+			a.syncBackdropIfNeeded(a.state.Opacity)
 			a.save()
 		}
 	case "drag":
@@ -195,6 +220,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 			app.state.Pos = WindowPos{X: cx, Y: cy, HasPos: true}
 			app.save()
+			app.pushBackgroundLuminance()
 		}
 		return 0
 
@@ -214,11 +240,15 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		if app != nil {
 			r := getWindowRect(hwnd)
 			app.clampAndMove(r.left, r.top, app.currentWidth, app.currentHeight)
+			app.pushBackgroundLuminance()
 		}
 		return 0
 
 	case wmTimer:
 		if wParam == trimTimerID {
+			if app != nil {
+				app.pushBackgroundLuminance()
+			}
 			trimWorkingSet()
 		}
 		return 0
@@ -291,10 +321,11 @@ func main() {
 	startupOn, _ := IsStartupEnabled()
 
 	app = &appController{
-		statePath:      sPath,
-		state:          st,
-		startupEnabled: startupOn,
-		dpi:            96,
+		statePath:       sPath,
+		state:           st,
+		startupEnabled:  startupOn,
+		dpi:             96,
+		lastOpacityZero: st.Opacity <= 0,
 	}
 
 	taskbarStr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
@@ -356,7 +387,8 @@ func main() {
 		app.clampAndMove(x, y, app.currentWidth, app.currentHeight)
 	}
 
-	applyAcrylicEffects(hwnd)
+	setImmersiveDarkMode(hwnd, true)
+	applyAcrylicEffects(hwnd, st.Opacity)
 	attachToDesktopOwner(hwnd)
 
 	procShowWindow.Call(hwnd, swShowNoActivate)

@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	MinOpacity = 45
+	MinOpacity = 0
 	MaxOpacity = 92
-	DefOpacity = 78
+	DefOpacity = 38
 
 	WidgetDefaultWidth  = 340
 	WidgetDefaultHeight = 200
@@ -51,14 +51,15 @@ type WindowPos struct {
 
 // AppState is persisted to %APPDATA%\DayCounterWidget\state.json.
 type AppState struct {
-	ActiveIndex int         `json:"activeIndex"`
-	Opacity     int         `json:"opacity"`
-	Spotlight   bool        `json:"spotlight"`
-	Locked      bool        `json:"locked"`
-	Initialized bool        `json:"initialized"`
-	Pos         WindowPos   `json:"pos"`
-	Units       UnitsConfig `json:"units"`
-	Events      []Event     `json:"events"`
+	ActiveIndex  int         `json:"activeIndex"`
+	Opacity      int         `json:"opacity"`
+	Spotlight    bool        `json:"spotlight"`
+	Locked       bool        `json:"locked"`
+	AutoContrast bool        `json:"autoContrast"`
+	Initialized  bool        `json:"initialized"`
+	Pos          WindowPos   `json:"pos"`
+	Units        UnitsConfig `json:"units"`
+	Events       []Event     `json:"events"`
 }
 
 func formatDateOffset(now time.Time, days int) string {
@@ -69,11 +70,12 @@ func formatDateOffset(now time.Time, days int) string {
 // DefaultState returns initial sample events and settings relative to now.
 func DefaultState(now time.Time) AppState {
 	return AppState{
-		ActiveIndex: 0,
-		Opacity:     DefOpacity,
-		Spotlight:   false,
-		Locked:      false,
-		Initialized: false,
+		ActiveIndex:  0,
+		Opacity:      DefOpacity,
+		Spotlight:    false,
+		Locked:       false,
+		AutoContrast: true,
+		Initialized:  false,
 		Units: UnitsConfig{
 			Days: true,
 		},
@@ -105,9 +107,7 @@ func DefaultState(now time.Time) AppState {
 
 // NormalizeState clamps opacity, ensures valid units/events/activeIndex.
 func NormalizeState(s *AppState, now time.Time) {
-	if s.Opacity == 0 {
-		s.Opacity = DefOpacity
-	} else if s.Opacity < MinOpacity {
+	if s.Opacity < MinOpacity {
 		s.Opacity = MinOpacity
 	} else if s.Opacity > MaxOpacity {
 		s.Opacity = MaxOpacity
@@ -150,10 +150,9 @@ func LoadState(path string, now time.Time) (AppState, bool, error) {
 		return DefaultState(now), false, err
 	}
 
-	var s AppState
+	s := DefaultState(now)
 	if err := json.Unmarshal(data, &s); err != nil {
-		def := DefaultState(now)
-		return def, false, err
+		return DefaultState(now), false, err
 	}
 
 	NormalizeState(&s, now)
