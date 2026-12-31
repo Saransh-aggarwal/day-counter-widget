@@ -1,0 +1,1441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day Counter Widget</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --glass-alpha: 0.78;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.18);
+      --mx: 50%;
+      --my: 50%;
+      --hover-opacity: 0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      background: transparent;
+      font-family: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    .widget {
+      position: relative;
+      width: 100%;
+      border-radius: 20px;
+      padding: 18px 20px 16px;
+      background: linear-gradient(
+        145deg,
+        rgba(24, 28, 38, var(--glass-alpha)),
+        rgba(13, 16, 23, min(0.96, calc(var(--glass-alpha) + 0.08)))
+      );
+      backdrop-filter: blur(28px) saturate(165%);
+      -webkit-backdrop-filter: blur(28px) saturate(165%);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow:
+        0 18px 40px -16px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.2),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: grab;
+      transition: border-color 0.2s ease, padding 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .widget.is-locked,
+    .widget.is-editing,
+    .widget.is-settings {
+      cursor: default;
+    }
+
+    .widget.is-dragging {
+      cursor: grabbing;
+    }
+
+    .widget:hover {
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    /* Windows Fluent Reveal mouse spotlight */
+    .widget::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: radial-gradient(
+        220px circle at var(--mx) var(--my),
+        rgba(255, 255, 255, 0.12),
+        transparent 68%
+      );
+      opacity: var(--hover-opacity);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .widget::before {
+        transition: opacity 0.22s ease;
+      }
+    }
+
+    /* Subtle ambient accent glow */
+    .widget::after {
+      content: "";
+      position: absolute;
+      top: -52px;
+      right: -36px;
+      width: 152px;
+      height: 152px;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: 0.15;
+      filter: blur(42px);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .widget > * {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 28px;
+    }
+
+    .event-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .accent-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+      flex-shrink: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .widget.is-today .accent-dot {
+        animation: pulseDot 2.4s ease-in-out infinite;
+      }
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.3); opacity: 0.65; }
+    }
+
+    .event-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: rgba(248, 250, 252, 0.96);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      letter-spacing: -0.01em;
+    }
+
+    .lock-badge {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      color: rgba(226, 232, 240, 0.55);
+      flex-shrink: 0;
+    }
+
+    .widget.is-locked .lock-badge {
+      display: inline-flex;
+    }
+
+    .lock-badge svg {
+      width: 11px;
+      height: 11px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    /* Hover Controls */
+    .hover-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      opacity: 0;
+      transform: translateY(-2px);
+      pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .hover-actions {
+        transition: opacity 0.18s ease, transform 0.18s ease;
+      }
+    }
+
+    .widget:hover .hover-actions,
+    .widget:focus-within .hover-actions,
+    .widget.is-editing .hover-actions,
+    .widget.is-settings .hover-actions {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.07);
+      color: rgba(248, 250, 252, 0.84);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    .icon-btn:focus-visible,
+    .switch-btn:focus-visible,
+    .dot-btn:focus-visible,
+    .btn-ghost:focus-visible,
+    .btn-primary:focus-visible,
+    .swatch:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .icon-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .icon-btn svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .corner-arrow {
+      flex-shrink: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .corner-arrow svg {
+        transition: transform 0.22s ease;
+      }
+    }
+
+    /* Main Countdown Display */
+    .countdown-body {
+      margin-top: 12px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .days-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .days-number {
+      font-size: 54px;
+      font-weight: 700;
+      line-height: 0.94;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.28);
+    }
+
+    .days-unit {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(226, 232, 240, 0.78);
+      padding-bottom: 4px;
+    }
+
+    .multi-units {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .unit-item {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+    }
+
+    .unit-val {
+      font-size: 32px;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.25);
+    }
+
+    .unit-lbl {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: rgba(226, 232, 240, 0.75);
+    }
+
+    .date-meta {
+      text-align: right;
+      padding-bottom: 4px;
+      flex-shrink: 0;
+    }
+
+    .target-date {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: rgba(241, 245, 249, 0.94);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .time-sub {
+      margin-top: 2px;
+      font-size: 11px;
+      color: rgba(186, 198, 214, 0.88);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Progress Bar */
+    .progress-track {
+      margin-top: 14px;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), rgba(255, 255, 255, 0.92));
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(0.65);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .progress-fill {
+        transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .switcher {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .switch-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: none;
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(248, 250, 252, 0.84);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .switch-btn:hover {
+      background: rgba(255, 255, 255, 0.17);
+      color: #ffffff;
+    }
+
+    .switch-btn svg {
+      width: 12px;
+      height: 12px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .dots {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 2px;
+    }
+
+    .dot-btn {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(255, 255, 255, 0.26);
+      cursor: pointer;
+      padding: 0;
+      transition: width 0.2s ease, background 0.2s ease;
+    }
+
+    .dot-btn.active {
+      width: 16px;
+      background: var(--accent);
+    }
+
+    .event-counter {
+      font-size: 11px;
+      font-weight: 500;
+      color: rgba(203, 213, 225, 0.72);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.02em;
+    }
+
+    /* Spotlight Compact Mode */
+    .widget.is-spotlight {
+      padding: 14px 18px 16px;
+    }
+
+    .widget.is-spotlight .hover-actions .icon-btn:not(.corner-arrow),
+    .widget.is-spotlight #btnDelete,
+    .widget.is-spotlight .time-sub,
+    .widget.is-spotlight .progress-track,
+    .widget.is-spotlight .footer {
+      display: none !important;
+    }
+
+    .widget.is-spotlight .hover-actions {
+      opacity: 1;
+      transform: none;
+      pointer-events: auto;
+    }
+
+    .widget.is-spotlight .corner-arrow svg {
+      transform: rotate(180deg);
+    }
+
+    /* Inline Form & Settings Panels */
+    .panel {
+      display: none;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.11);
+      cursor: default;
+    }
+
+    .panel.open {
+      display: block;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .panel.open {
+        animation: fadeSlide 0.18s ease-out;
+      }
+    }
+
+    @keyframes fadeSlide {
+      from {
+        opacity: 0;
+        transform: translateY(-4px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .form-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .field {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      padding: 8px 10px;
+      color: #f8fafc;
+      font-family: inherit;
+      font-size: 12.5px;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .field::placeholder {
+      color: rgba(203, 213, 225, 0.56);
+    }
+
+    .field:focus {
+      border-color: var(--accent);
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .field:user-invalid {
+      border-color: #fb7185;
+    }
+
+    .panel-bottom {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .color-swatches {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+
+    .swatch:hover {
+      transform: scale(1.12);
+    }
+
+    .swatch.selected {
+      border-color: #ffffff;
+    }
+
+    .color-picker-wrap {
+      position: relative;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      overflow: hidden;
+      border: 1.5px solid rgba(255, 255, 255, 0.48);
+      cursor: pointer;
+      background: conic-gradient(#f43f5e, #fbbf24, #34d399, #38bdf8, #a78bfa, #f43f5e);
+    }
+
+    .color-picker-input {
+      position: absolute;
+      inset: -4px;
+      width: 26px;
+      height: 26px;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .btn-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-ghost {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: transparent;
+      color: rgba(226, 232, 240, 0.88);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .btn-ghost:hover {
+      background: rgba(255, 255, 255, 0.09);
+      color: #ffffff;
+    }
+
+    .btn-primary {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: none;
+      background: var(--accent);
+      color: #0b1120;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: filter 0.15s ease;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.08);
+    }
+
+    /* Settings Panel */
+    .setting-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: rgba(241, 245, 249, 0.9);
+    }
+
+    .setting-item + .setting-item {
+      margin-top: 10px;
+    }
+
+    .setting-col {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 12px;
+      color: rgba(241, 245, 249, 0.9);
+    }
+
+    .setting-col + .setting-item,
+    .setting-item + .setting-col {
+      margin-top: 12px;
+    }
+
+    .setting-label {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .setting-hint {
+      font-size: 10.5px;
+      color: rgba(148, 163, 184, 0.85);
+    }
+
+    /* Toggle Switch */
+    .toggle {
+      position: relative;
+      display: inline-flex;
+      width: 34px;
+      height: 19px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+
+    .toggle input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .toggle-track {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+
+    .toggle-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #f8fafc;
+      transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.18s ease;
+    }
+
+    .toggle input:checked + .toggle-track {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .toggle input:checked + .toggle-track::after {
+      transform: translateX(15px);
+      background: #0b1120;
+    }
+
+    .toggle input:focus-visible + .toggle-track {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .unit-checks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .check-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: rgba(226, 232, 240, 0.88);
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .check-pill:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .check-pill:has(:checked) {
+      background: var(--accent-soft);
+      border-color: rgba(255, 255, 255, 0.24);
+      color: #ffffff;
+    }
+
+    .check-pill input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 13px;
+      height: 13px;
+      cursor: pointer;
+    }
+
+    .slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .slider-val {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: rgba(226, 232, 240, 0.82);
+      min-width: 28px;
+      text-align: right;
+    }
+
+    .slider {
+      width: 108px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="widget" id="widget" role="region" aria-label="Windows Day Counter Widget">
+    <div class="header">
+      <div class="event-title-wrap">
+        <span class="accent-dot" id="accentDot"></span>
+        <span class="event-title" id="eventTitle">New Year's Day</span>
+        <span class="lock-badge" title="Position locked" aria-label="Position locked">
+          <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        </span>
+      </div>
+
+      <div class="hover-actions">
+        <button class="icon-btn" id="btnAdd" title="Add event" aria-label="Add event">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn" id="btnEdit" title="Edit event" aria-label="Edit event">
+          <svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <button class="icon-btn" id="btnDelete" title="Delete event" aria-label="Delete event">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+        </button>
+        <button class="icon-btn" id="btnSettings" title="Display & desktop settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        </button>
+        <button class="icon-btn corner-arrow" id="btnSpotlight" title="Toggle Spotlight mode" aria-label="Toggle Spotlight mode">
+          <svg viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="countdown-body" id="countdownBody" title="Drag to move · Double-click for Spotlight">
+      <div class="days-wrap" id="singleWrap">
+        <span class="days-number" id="daysNumber">1</span>
+        <span class="days-unit" id="daysUnit">DAY LEFT</span>
+      </div>
+      <div class="multi-units" id="multiUnits" style="display:none;"></div>
+      <div class="date-meta">
+        <div class="target-date" id="targetDate">Jan 1, 2027</div>
+        <div class="time-sub" id="timeSub">Tomorrow · 9h 13m</div>
+      </div>
+    </div>
+
+    <div class="progress-track">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+
+    <div class="footer">
+      <div class="switcher">
+        <button class="switch-btn" id="btnPrev" title="Previous event (Left Arrow)" aria-label="Previous event">
+          <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <div class="dots" id="dots"></div>
+        <button class="switch-btn" id="btnNext" title="Next event (Right Arrow)" aria-label="Next event">
+          <svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </div>
+      <span class="event-counter" id="eventCounter">1 / 3</span>
+    </div>
+
+    <!-- Inline Add/Edit Panel -->
+    <form class="panel" id="editPanel">
+      <div class="form-row">
+        <input type="text" class="field" id="inputTitle" placeholder="Event name (e.g. Tokyo Flight)" maxlength="40" required />
+        <input type="date" class="field" id="inputDate" required />
+      </div>
+      <div class="panel-bottom">
+        <div class="color-swatches">
+          <div class="color-swatches" id="swatches"></div>
+          <label class="color-picker-wrap" title="Pick custom accent color">
+            <input type="color" class="color-picker-input" id="customColorInput" value="#38bdf8" aria-label="Custom color" />
+          </label>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn-ghost" id="btnCancel">Cancel</button>
+          <button type="submit" class="btn-primary">Save</button>
+        </div>
+      </div>
+    </form>
+
+    <!-- Inline Settings Panel -->
+    <div class="panel" id="settingsPanel">
+      <div class="setting-col">
+        <span>Show Time Units</span>
+        <div class="unit-checks" id="unitChecks">
+          <label class="check-pill"><input type="checkbox" value="months" /> Months</label>
+          <label class="check-pill"><input type="checkbox" value="weeks" /> Weeks</label>
+          <label class="check-pill"><input type="checkbox" value="days" checked /> Days</label>
+          <label class="check-pill"><input type="checkbox" value="hours" /> Hours</label>
+        </div>
+      </div>
+      <div class="setting-item">
+        <span>Acrylic Opacity</span>
+        <div class="slider-wrap">
+          <input type="range" class="slider" id="opacitySlider" min="45" max="92" value="78" aria-label="Acrylic Opacity" />
+          <span class="slider-val" id="opacityVal">78%</span>
+        </div>
+      </div>
+      <div class="setting-item">
+        <div class="setting-label">
+          <span>Lock Position</span>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="toggleLocked" />
+          <span class="toggle-track"></span>
+        </label>
+      </div>
+      <div class="setting-item">
+        <div class="setting-label">
+          <span>Start with Windows</span>
+          <span class="setting-hint" id="startupHint" style="display:none;">Windows app setting</span>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="toggleStartup" />
+          <span class="toggle-track"></span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = "win_day_counter_v3";
+      const COLORS = ["#38bdf8", "#34d399", "#fbbf24", "#f472b6", "#a78bfa"];
+      const IS_WEBVIEW = Boolean(window.chrome && window.chrome.webview);
+
+      function offsetDate(days) {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        d.setDate(d.getDate() + days);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+      }
+
+      const defaultState = {
+        activeIndex: 0,
+        opacity: 78,
+        spotlight: false,
+        locked: false,
+        units: { months: false, weeks: false, days: true, hours: false },
+        events: [
+          { id: "e1", title: "New Year's Day", date: offsetDate(1), created: offsetDate(-14), color: "#38bdf8" },
+          { id: "e2", title: "Product Launch", date: offsetDate(18), created: offsetDate(-12), color: "#34d399" },
+          { id: "e3", title: "Tokyo Trip", date: offsetDate(42), created: offsetDate(-20), color: "#a78bfa" }
+        ]
+      };
+
+      let state = IS_WEBVIEW ? structuredClone(defaultState) : loadLocalState();
+      let startupEnabled = true;
+      let mode = "view"; // "view" | "add" | "edit" | "settings"
+      let selectedColor = COLORS[0];
+      let refreshTimer = null;
+      let lastHeight = 0;
+
+      function postHost(msg) {
+        if (!IS_WEBVIEW) return;
+        try {
+          window.chrome.webview.postMessage(JSON.stringify(msg));
+        } catch {}
+      }
+
+      function loadLocalState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return structuredClone(defaultState);
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed.events) || parsed.events.length === 0) {
+            return structuredClone(defaultState);
+          }
+          if (!parsed.units) parsed.units = structuredClone(defaultState.units);
+          if (typeof parsed.spotlight !== "boolean") parsed.spotlight = false;
+          if (typeof parsed.locked !== "boolean") parsed.locked = false;
+          return parsed;
+        } catch {
+          return structuredClone(defaultState);
+        }
+      }
+
+      function saveState() {
+        if (IS_WEBVIEW) {
+          postHost({
+            type: "saveState",
+            state: {
+              activeIndex: state.activeIndex,
+              opacity: state.opacity,
+              spotlight: state.spotlight,
+              locked: state.locked,
+              units: state.units,
+              events: state.events
+            }
+          });
+        } else {
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          } catch {}
+        }
+      }
+
+      const widget = document.getElementById("widget");
+      const countdownBody = document.getElementById("countdownBody");
+      const eventTitleEl = document.getElementById("eventTitle");
+      const singleWrap = document.getElementById("singleWrap");
+      const multiUnitsEl = document.getElementById("multiUnits");
+      const daysNumberEl = document.getElementById("daysNumber");
+      const daysUnitEl = document.getElementById("daysUnit");
+      const targetDateEl = document.getElementById("targetDate");
+      const timeSubEl = document.getElementById("timeSub");
+      const progressFillEl = document.getElementById("progressFill");
+      const dotsEl = document.getElementById("dots");
+      const eventCounterEl = document.getElementById("eventCounter");
+
+      const editPanel = document.getElementById("editPanel");
+      const settingsPanel = document.getElementById("settingsPanel");
+      const inputTitle = document.getElementById("inputTitle");
+      const inputDate = document.getElementById("inputDate");
+      const swatchesEl = document.getElementById("swatches");
+      const customColorInput = document.getElementById("customColorInput");
+      const unitChecksEl = document.getElementById("unitChecks");
+      const opacitySlider = document.getElementById("opacitySlider");
+      const opacityValEl = document.getElementById("opacityVal");
+      const toggleLocked = document.getElementById("toggleLocked");
+      const toggleStartup = document.getElementById("toggleStartup");
+      const startupHint = document.getElementById("startupHint");
+
+      const btnAdd = document.getElementById("btnAdd");
+      const btnEdit = document.getElementById("btnEdit");
+      const btnDelete = document.getElementById("btnDelete");
+      const btnSettings = document.getElementById("btnSettings");
+      const btnSpotlight = document.getElementById("btnSpotlight");
+      const btnPrev = document.getElementById("btnPrev");
+      const btnNext = document.getElementById("btnNext");
+      const btnCancel = document.getElementById("btnCancel");
+
+      if (!IS_WEBVIEW) {
+        startupHint.style.display = "inline";
+        toggleStartup.checked = true;
+      }
+
+      // Listen for host state pushes (Windows WebView2)
+      window.__onHostMessage = function (msg) {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "init" && msg.state) {
+          state = msg.state;
+          if (!state.units) state.units = structuredClone(defaultState.units);
+          if (typeof msg.startup === "boolean") startupEnabled = msg.startup;
+          mode = "view";
+          render();
+          notifyResize();
+        } else if (msg.type === "syncFlags") {
+          if (typeof msg.spotlight === "boolean") {
+            state.spotlight = msg.spotlight;
+            if (state.spotlight) mode = "view";
+          }
+          if (typeof msg.locked === "boolean") state.locked = msg.locked;
+          if (typeof msg.startup === "boolean") startupEnabled = msg.startup;
+          render();
+          notifyResize();
+        }
+      };
+
+      // Mouse Fluent Reveal spotlight tracking
+      widget.addEventListener("pointermove", (e) => {
+        const rect = widget.getBoundingClientRect();
+        widget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+        widget.style.setProperty("--my", `${e.clientY - rect.top}px`);
+        widget.style.setProperty("--hover-opacity", "1");
+      });
+
+      widget.addEventListener("pointerleave", () => {
+        widget.style.setProperty("--hover-opacity", "0");
+      });
+
+      // Drag-to-move on non-interactive surfaces (when unlocked)
+      widget.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || state.locked || mode !== "view") return;
+        if (e.target.closest("button, input, label, form, .panel")) return;
+        if (IS_WEBVIEW) {
+          postHost({ type: "drag" });
+        }
+      });
+
+      // Double-click countdown body to toggle Spotlight mode
+      countdownBody.addEventListener("dblclick", (e) => {
+        if (e.target.closest("button, input, label")) return;
+        state.spotlight = !state.spotlight;
+        if (state.spotlight) mode = "view";
+        saveState();
+        render();
+      });
+
+      // Scroll wheel quick switch
+      widget.addEventListener("wheel", (e) => {
+        if (mode !== "view" || state.events.length <= 1) return;
+        e.preventDefault();
+        cycleEvent(e.deltaY > 0 ? 1 : -1);
+      }, { passive: false });
+
+      // Keyboard navigation
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && mode !== "view") {
+          mode = "view";
+          render();
+          return;
+        }
+        if (mode !== "view" || state.events.length <= 1) return;
+        if (e.key === "ArrowLeft") {
+          cycleEvent(-1);
+        } else if (e.key === "ArrowRight") {
+          cycleEvent(1);
+        }
+      });
+
+      function parseLocalDate(yyyyMmDd) {
+        const [y, m, d] = yyyyMmDd.split("-").map(Number);
+        return new Date(y, m - 1, d);
+      }
+
+      function formatDate(dateObj) {
+        return dateObj.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric"
+        });
+      }
+
+      function renderSwatches() {
+        swatchesEl.innerHTML = "";
+        COLORS.forEach((c) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "swatch" + (c.toLowerCase() === selectedColor.toLowerCase() ? " selected" : "");
+          btn.style.background = c;
+          btn.setAttribute("aria-label", `Accent ${c}`);
+          btn.addEventListener("click", () => {
+            selectedColor = c;
+            customColorInput.value = c;
+            renderSwatches();
+          });
+          swatchesEl.appendChild(btn);
+        });
+        customColorInput.value = selectedColor;
+      }
+
+      function applyOpacity(val) {
+        document.documentElement.style.setProperty("--glass-alpha", (val / 100).toFixed(2));
+        opacityValEl.textContent = `${val}%`;
+      }
+
+      function computeBreakdown(target, now, units) {
+        const totalHours = Math.max(0, Math.floor((target - now) / 3600000));
+        let remHours = totalHours;
+        const parts = [];
+
+        if (units.months) {
+          const mo = Math.floor(remHours / (30 * 24));
+          remHours -= mo * 30 * 24;
+          parts.push({ val: mo, lbl: mo === 1 ? "MO" : "MOS" });
+        }
+        if (units.weeks) {
+          const wk = Math.floor(remHours / (7 * 24));
+          remHours -= wk * 7 * 24;
+          parts.push({ val: wk, lbl: wk === 1 ? "WK" : "WKS" });
+        }
+        if (units.days) {
+          const d = Math.floor(remHours / 24);
+          remHours -= d * 24;
+          parts.push({ val: d, lbl: d === 1 ? "DAY" : "DAYS" });
+        }
+        if (units.hours) {
+          parts.push({ val: remHours, lbl: remHours === 1 ? "HR" : "HRS" });
+        }
+        return parts;
+      }
+
+      function scheduleNextRefresh(diffDays) {
+        if (refreshTimer) {
+          clearTimeout(refreshTimer);
+          refreshTimer = null;
+        }
+        const now = new Date();
+        let delayMs;
+        if (state.units.hours || diffDays === 1) {
+          // Align to the next minute boundary
+          delayMs = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50;
+        } else {
+          // Align to next local midnight
+          const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1, 0);
+          delayMs = nextMidnight.getTime() - now.getTime();
+        }
+        refreshTimer = setTimeout(() => {
+          render();
+        }, Math.max(1000, delayMs));
+      }
+
+      function notifyResize() {
+        if (!IS_WEBVIEW) return;
+        const rect = widget.getBoundingClientRect();
+        const h = Math.ceil(rect.height);
+        if (h > 40 && h !== lastHeight) {
+          lastHeight = h;
+          postHost({ type: "resize", width: 340, height: h });
+        }
+      }
+
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => notifyResize());
+        ro.observe(widget);
+      }
+
+      function render() {
+        if (!state.events || state.events.length === 0) {
+          state.events = structuredClone(defaultState.events);
+        }
+        if (state.activeIndex >= state.events.length) state.activeIndex = 0;
+        if (state.activeIndex < 0) state.activeIndex = state.events.length - 1;
+
+        const ev = state.events[state.activeIndex];
+        const accent = ev.color || COLORS[0];
+        document.documentElement.style.setProperty("--accent", accent);
+        document.documentElement.style.setProperty("--accent-soft", accent + "2e");
+        applyOpacity(state.opacity ?? 78);
+        opacitySlider.value = state.opacity ?? 78;
+
+        toggleLocked.checked = Boolean(state.locked);
+        toggleStartup.checked = Boolean(startupEnabled);
+
+        const checkboxes = unitChecksEl.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach((cb) => {
+          cb.checked = Boolean(state.units[cb.value]);
+        });
+
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const target = parseLocalDate(ev.date);
+        const diffDays = Math.round((target - today) / 86400000);
+
+        eventTitleEl.textContent = ev.title;
+        targetDateEl.textContent = formatDate(target);
+
+        const activeUnitKeys = Object.keys(state.units).filter((k) => state.units[k]);
+        const onlyDays = activeUnitKeys.length === 1 && activeUnitKeys[0] === "days";
+
+        if (onlyDays || diffDays <= 0) {
+          singleWrap.style.display = "flex";
+          multiUnitsEl.style.display = "none";
+
+          if (diffDays > 1) {
+            daysNumberEl.textContent = diffDays;
+            daysUnitEl.textContent = "DAYS LEFT";
+          } else if (diffDays === 1) {
+            daysNumberEl.textContent = "1";
+            daysUnitEl.textContent = "DAY LEFT";
+          } else if (diffDays === 0) {
+            daysNumberEl.textContent = "0";
+            daysUnitEl.textContent = "TODAY";
+          } else {
+            daysNumberEl.textContent = Math.abs(diffDays);
+            daysUnitEl.textContent = Math.abs(diffDays) === 1 ? "DAY AGO" : "DAYS AGO";
+          }
+        } else {
+          singleWrap.style.display = "none";
+          multiUnitsEl.style.display = "flex";
+          const parts = computeBreakdown(target, now, state.units);
+          multiUnitsEl.innerHTML = parts
+            .map((p) => `<div class="unit-item"><span class="unit-val">${p.val}</span><span class="unit-lbl">${p.lbl}</span></div>`)
+            .join("");
+        }
+
+        if (diffDays > 1) {
+          const weekday = target.toLocaleDateString("en-US", { weekday: "short" });
+          timeSubEl.textContent = `${weekday} · ${diffDays * 24}h`;
+        } else if (diffDays === 1) {
+          const hrsLeft = 23 - now.getHours();
+          const minsLeft = 59 - now.getMinutes();
+          timeSubEl.textContent = `Tomorrow · ${hrsLeft}h ${minsLeft}m`;
+        } else if (diffDays === 0) {
+          timeSubEl.textContent = "Happening today";
+        } else {
+          timeSubEl.textContent = "Completed";
+        }
+
+        // Progress bar (compositor-friendly scaleX)
+        const created = ev.created ? parseLocalDate(ev.created) : new Date(today.getTime() - 14 * 86400000);
+        const totalSpan = Math.max(1, Math.round((target - created) / 86400000));
+        const elapsed = Math.round((today - created) / 86400000);
+        const pct = diffDays <= 0 ? 1 : Math.min(0.96, Math.max(0.08, elapsed / totalSpan));
+        progressFillEl.style.transform = `scaleX(${pct.toFixed(3)})`;
+
+        // Switcher dots & counter
+        dotsEl.innerHTML = "";
+        state.events.forEach((_, idx) => {
+          const dot = document.createElement("button");
+          dot.className = "dot-btn" + (idx === state.activeIndex ? " active" : "");
+          dot.setAttribute("aria-label", `Switch to event ${idx + 1}`);
+          dot.addEventListener("click", () => {
+            state.activeIndex = idx;
+            saveState();
+            render();
+          });
+          dotsEl.appendChild(dot);
+        });
+
+        const hasMultiple = state.events.length > 1;
+        btnDelete.style.display = hasMultiple ? "inline-flex" : "none";
+        btnPrev.style.visibility = hasMultiple ? "visible" : "hidden";
+        btnNext.style.visibility = hasMultiple ? "visible" : "hidden";
+        eventCounterEl.style.display = hasMultiple ? "inline" : "none";
+        eventCounterEl.textContent = `${state.activeIndex + 1} / ${state.events.length}`;
+
+        // State classes
+        widget.classList.toggle("is-today", diffDays === 0);
+        widget.classList.toggle("is-locked", Boolean(state.locked));
+        widget.classList.toggle("is-spotlight", Boolean(state.spotlight));
+        btnSpotlight.title = state.spotlight ? "Expand full widget" : "Spotlight mode";
+        widget.classList.toggle("is-editing", mode === "add" || mode === "edit");
+        widget.classList.toggle("is-settings", mode === "settings");
+        editPanel.classList.toggle("open", !state.spotlight && (mode === "add" || mode === "edit"));
+        settingsPanel.classList.toggle("open", !state.spotlight && mode === "settings");
+        btnAdd.classList.toggle("active", mode === "add");
+        btnEdit.classList.toggle("active", mode === "edit");
+        btnSettings.classList.toggle("active", mode === "settings");
+
+        scheduleNextRefresh(diffDays);
+      }
+
+      function cycleEvent(delta) {
+        state.activeIndex = (state.activeIndex + delta + state.events.length) % state.events.length;
+        saveState();
+        render();
+      }
+
+      btnPrev.addEventListener("click", () => cycleEvent(-1));
+      btnNext.addEventListener("click", () => cycleEvent(1));
+
+      btnSpotlight.addEventListener("click", () => {
+        state.spotlight = !state.spotlight;
+        if (state.spotlight) mode = "view";
+        saveState();
+        render();
+      });
+
+      btnAdd.addEventListener("click", () => {
+        if (mode === "add") {
+          mode = "view";
+        } else {
+          state.spotlight = false;
+          mode = "add";
+          inputTitle.value = "";
+          inputDate.value = offsetDate(7);
+          selectedColor = COLORS[state.events.length % COLORS.length];
+          renderSwatches();
+          setTimeout(() => inputTitle.focus(), 40);
+        }
+        render();
+      });
+
+      btnEdit.addEventListener("click", () => {
+        if (mode === "edit") {
+          mode = "view";
+        } else {
+          state.spotlight = false;
+          const ev = state.events[state.activeIndex];
+          mode = "edit";
+          inputTitle.value = ev.title;
+          inputDate.value = ev.date;
+          selectedColor = ev.color || COLORS[0];
+          renderSwatches();
+          setTimeout(() => inputTitle.focus(), 40);
+        }
+        render();
+      });
+
+      btnDelete.addEventListener("click", () => {
+        if (state.events.length <= 1) return;
+        state.events.splice(state.activeIndex, 1);
+        state.activeIndex = Math.max(0, state.activeIndex - 1);
+        mode = "view";
+        saveState();
+        render();
+      });
+
+      btnSettings.addEventListener("click", () => {
+        state.spotlight = false;
+        mode = mode === "settings" ? "view" : "settings";
+        render();
+      });
+
+      btnCancel.addEventListener("click", () => {
+        mode = "view";
+        render();
+      });
+
+      customColorInput.addEventListener("input", (e) => {
+        selectedColor = e.target.value;
+        swatchesEl.querySelectorAll(".swatch").forEach((s) => s.classList.remove("selected"));
+      });
+
+      unitChecksEl.addEventListener("change", (e) => {
+        if (e.target.type !== "checkbox") return;
+        const nextUnits = { ...state.units, [e.target.value]: e.target.checked };
+        if (!Object.values(nextUnits).some(Boolean)) {
+          e.target.checked = true;
+          return;
+        }
+        state.units = nextUnits;
+        saveState();
+        render();
+      });
+
+      toggleLocked.addEventListener("change", (e) => {
+        state.locked = e.target.checked;
+        postHost({ type: "setLocked", enabled: state.locked });
+        saveState();
+        render();
+      });
+
+      toggleStartup.addEventListener("change", (e) => {
+        startupEnabled = e.target.checked;
+        postHost({ type: "setStartup", enabled: startupEnabled });
+      });
+
+      editPanel.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const title = inputTitle.value.trim();
+        const date = inputDate.value;
+        if (!title || !date) return;
+
+        if (mode === "add") {
+          state.events.push({
+            id: "e" + Date.now(),
+            title,
+            date,
+            created: offsetDate(0),
+            color: selectedColor
+          });
+          state.activeIndex = state.events.length - 1;
+        } else if (mode === "edit") {
+          const ev = state.events[state.activeIndex];
+          ev.title = title;
+          ev.date = date;
+          ev.color = selectedColor;
+        }
+
+        mode = "view";
+        saveState();
+        render();
+      });
+
+      opacitySlider.addEventListener("input", (e) => {
+        state.opacity = Number(e.target.value);
+        applyOpacity(state.opacity);
+        saveState();
+      });
+
+      render();
+      if (IS_WEBVIEW) {
+        postHost({ type: "ready" });
+      }
+    })();
+  </script>
+</body>
+</html>

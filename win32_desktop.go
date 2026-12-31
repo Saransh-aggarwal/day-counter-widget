@@ -1,0 +1,366 @@
+//go:build windows
+
+package main
+
+import (
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	user32   = windows.NewLazySystemDLL("user32.dll")
+	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
+	psapi    = windows.NewLazySystemDLL("psapi.dll")
+
+	procRegisterClassExW              = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW               = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW                = user32.NewProc("DefWindowProcW")
+	procDestroyWindow                 = user32.NewProc("DestroyWindow")
+	procShowWindow                    = user32.NewProc("ShowWindow")
+	procUpdateWindow                  = user32.NewProc("UpdateWindow")
+	procGetMessageW                   = user32.NewProc("GetMessageW")
+	procTranslateMessage              = user32.NewProc("TranslateMessage")
+	procDispatchMessageW              = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage               = user32.NewProc("PostQuitMessage")
+	procPostMessageW                  = user32.NewProc("PostMessageW")
+	procSendMessageW                  = user32.NewProc("SendMessageW")
+	procSetWindowPos                  = user32.NewProc("SetWindowPos")
+	procGetWindowRect                 = user32.NewProc("GetWindowRect")
+	procGetClientRect                 = user32.NewProc("GetClientRect")
+	procSetWindowLongPtrW             = user32.NewProc("SetWindowLongPtrW")
+	procFindWindowW                   = user32.NewProc("FindWindowW")
+	procFindWindowExW                 = user32.NewProc("FindWindowExW")
+	procSystemParametersInfoW         = user32.NewProc("SystemParametersInfoW")
+	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSetProcessDPIAware            = user32.NewProc("SetProcessDPIAware")
+	procGetDpiForWindow               = user32.NewProc("GetDpiForWindow")
+	procMonitorFromPoint              = user32.NewProc("MonitorFromPoint")
+	procMonitorFromWindow             = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW               = user32.NewProc("GetMonitorInfoW")
+	procReleaseCapture                = user32.NewProc("ReleaseCapture")
+	procSetTimer                      = user32.NewProc("SetTimer")
+	procKillTimer                     = user32.NewProc("KillTimer")
+	procRegisterWindowMessageW        = user32.NewProc("RegisterWindowMessageW")
+	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
+	procCreatePopupMenu               = user32.NewProc("CreatePopupMenu")
+	procDestroyMenu                   = user32.NewProc("DestroyMenu")
+	procAppendMenuW                   = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu                = user32.NewProc("TrackPopupMenu")
+	procGetCursorPos                  = user32.NewProc("GetCursorPos")
+	procCreateIconFromResourceEx      = user32.NewProc("CreateIconFromResourceEx")
+	procDestroyIcon                   = user32.NewProc("DestroyIcon")
+	procSetWindowCompositionAttribute = user32.NewProc("SetWindowCompositionAttribute")
+	procLoadCursorW                   = user32.NewProc("LoadCursorW")
+
+	procGetModuleHandleW      = kernel32.NewProc("GetModuleHandleW")
+	procCreateMutexW          = kernel32.NewProc("CreateMutexW")
+	procGetCurrentProcess     = kernel32.NewProc("GetCurrentProcess")
+	procSetProcessWorkingSet  = kernel32.NewProc("SetProcessWorkingSetSize")
+	procEmptyWorkingSet       = psapi.NewProc("EmptyWorkingSet")
+
+	procDwmExtendFrameIntoClientArea = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
+	procDwmSetWindowAttribute        = dwmapi.NewProc("DwmSetWindowAttribute")
+)
+
+const (
+	wsPopup        = 0x80000000
+	wsClipChildren = 0x02000000
+	wsClipSiblings = 0x04000000
+	wsExToolWindow = 0x00000080
+	wsExNoActivate = 0x08000000
+
+	swShowNoActivate = 4
+
+	hwndBottom = uintptr(1) // (HWND)1 == HWND_BOTTOM
+
+	swpNoSize     = 0x0001
+	swpNoMove     = 0x0002
+	swpNoZOrder   = 0x0004
+	swpNoActivate = 0x0010
+
+	gwlpHwndParent = -8
+
+	wmDestroy           = 0x0002
+	wmSize              = 0x0005
+	wmActivate          = 0x0006
+	wmWindowPosChanging = 0x0046
+	wmDisplayChange     = 0x007E
+	wmNcLButtonDown     = 0x00A1
+	wmTimer             = 0x0113
+	wmExitSizeMove      = 0x0232
+	wmDpiChanged        = 0x02E0
+	wmApp               = 0x8000
+
+	htCaption = 2
+
+	spiGetWorkArea = 0x0030
+
+	monitorDefaultToNearest = 2
+
+	dwmwaUseImmersiveDarkMode    = 20
+	dwmwaWindowCornerPreference  = 33
+	dwmwaSystemBackdropType      = 38
+	dwmwcpRound                  = 2
+	dwmsbtTransientWindow        = 3 // Acrylic
+
+	wcaAccentPolicy             = 19
+	accentEnableAcrylicBlurBehind = 4
+
+	idcArrow = 32512
+
+	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(3) // (DPI_AWARENESS_CONTEXT)-4
+
+	trimTimerID = 1001
+	trimTimerMs = 60_000
+)
+
+type wndClassExW struct {
+	cbSize        uint32
+	style         uint32
+	lpfnWndProc   uintptr
+	cbClsExtra    int32
+	cbWndExtra    int32
+	hInstance     uintptr
+	hIcon         uintptr
+	hCursor       uintptr
+	hbrBackground uintptr
+	lpszMenuName  *uint16
+	lpszClassName *uint16
+	hIconSm       uintptr
+}
+
+type msgW struct {
+	hwnd    uintptr
+	message uint32
+	wParam  uintptr
+	lParam  uintptr
+	time    uint32
+	pt      point
+}
+
+type point struct {
+	x int32
+	y int32
+}
+
+type rect struct {
+	left   int32
+	top    int32
+	right  int32
+	bottom int32
+}
+
+type windowPos struct {
+	hwnd            uintptr
+	hwndInsertAfter uintptr
+	x               int32
+	y               int32
+	cx              int32
+	cy              int32
+	flags           uint32
+}
+
+type margins struct {
+	leftWidth    int32
+	rightWidth   int32
+	topHeight    int32
+	bottomHeight int32
+}
+
+type accentPolicy struct {
+	accentState   int32
+	accentFlags   int32
+	gradientColor uint32
+	animationId   int32
+}
+
+type windowCompositionAttribData struct {
+	attrib int32
+	data   uintptr
+	size   uintptr
+}
+
+type monitorInfo struct {
+	cbSize    uint32
+	rcMonitor rect
+	rcWork    rect
+	dwFlags   uint32
+}
+
+func enableDPIAwareness() {
+	if procSetProcessDpiAwarenessContext.Find() == nil {
+		ret, _, _ := procSetProcessDpiAwarenessContext.Call(dpiAwarenessContextPerMonitorAwareV2)
+		if ret != 0 {
+			return
+		}
+	}
+	if procSetProcessDPIAware.Find() == nil {
+		procSetProcessDPIAware.Call()
+	}
+}
+
+func acquireSingleInstance(name string) (uintptr, bool) {
+	namePtr, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return 0, true
+	}
+	handle, _, lastErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(namePtr)))
+	if handle == 0 {
+		return 0, true
+	}
+	if lastErr == windows.ERROR_ALREADY_EXISTS {
+		return handle, false
+	}
+	return handle, true
+}
+
+func getWindowDPI(hwnd uintptr) uint32 {
+	if procGetDpiForWindow.Find() == nil {
+		dpi, _, _ := procGetDpiForWindow.Call(hwnd)
+		if dpi > 0 {
+			return uint32(dpi)
+		}
+	}
+	return 96
+}
+
+func scaleDPI(px int32, dpi uint32) int32 {
+	if dpi == 0 {
+		return px
+	}
+	return (px*int32(dpi) + 48) / 96
+}
+
+func getWorkAreaForWindow(hwnd uintptr) rect {
+	var mi monitorInfo
+	mi.cbSize = uint32(unsafe.Sizeof(mi))
+	hMon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+	if hMon != 0 {
+		ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi)))
+		if ok != 0 {
+			return mi.rcWork
+		}
+	}
+	var wa rect
+	procSystemParametersInfoW.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&wa)), 0)
+	return wa
+}
+
+func getPrimaryWorkArea() rect {
+	var wa rect
+	procSystemParametersInfoW.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&wa)), 0)
+	if wa.right > wa.left && wa.bottom > wa.top {
+		return wa
+	}
+	return rect{left: 0, top: 0, right: 1920, bottom: 1040}
+}
+
+// findDesktopOwner locates Progman or the WorkerW hosting SHELLDLL_DefView so
+// owning our window to it keeps it visible across Win+D (Show Desktop).
+func findDesktopOwner() uintptr {
+	progmanStr, _ := syscall.UTF16PtrFromString("Progman")
+	shellViewStr, _ := syscall.UTF16PtrFromString("SHELLDLL_DefView")
+	workerWStr, _ := syscall.UTF16PtrFromString("WorkerW")
+
+	progman, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(progmanStr)), 0)
+	if progman != 0 {
+		defView, _, _ := procFindWindowExW.Call(progman, 0, uintptr(unsafe.Pointer(shellViewStr)), 0)
+		if defView != 0 {
+			return progman
+		}
+	}
+
+	var prevWorker uintptr
+	for {
+		worker, _, _ := procFindWindowExW.Call(0, prevWorker, uintptr(unsafe.Pointer(workerWStr)), 0)
+		if worker == 0 {
+			break
+		}
+		defView, _, _ := procFindWindowExW.Call(worker, 0, uintptr(unsafe.Pointer(shellViewStr)), 0)
+		if defView != 0 {
+			return worker
+		}
+		prevWorker = worker
+	}
+
+	return progman
+}
+
+func attachToDesktopOwner(hwnd uintptr) {
+	if owner := findDesktopOwner(); owner != 0 {
+		idx := ^uintptr(7) // (int)(-8) == GWLP_HWNDPARENT
+		procSetWindowLongPtrW.Call(hwnd, idx, owner)
+	}
+	sendToBottom(hwnd)
+}
+
+func sendToBottom(hwnd uintptr) {
+	procSetWindowPos.Call(hwnd, hwndBottom, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+}
+
+func applyAcrylicEffects(hwnd uintptr) {
+	if procDwmExtendFrameIntoClientArea.Find() == nil {
+		m := margins{leftWidth: -1, rightWidth: -1, topHeight: -1, bottomHeight: -1}
+		procDwmExtendFrameIntoClientArea.Call(hwnd, uintptr(unsafe.Pointer(&m)))
+	}
+
+	if procDwmSetWindowAttribute.Find() == nil {
+		dark := int32(1)
+		procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+
+		corner := int32(dwmwcpRound)
+		procDwmSetWindowAttribute.Call(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner))
+
+		backdrop := int32(dwmsbtTransientWindow)
+		hr, _, _ := procDwmSetWindowAttribute.Call(hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), unsafe.Sizeof(backdrop))
+		if hr == 0 {
+			return
+		}
+	}
+
+	// Fallback for Windows 10 / older Windows 11 builds
+	if procSetWindowCompositionAttribute.Find() == nil {
+		pol := accentPolicy{
+			accentState:   accentEnableAcrylicBlurBehind,
+			accentFlags:   2,
+			gradientColor: 0xAA181C26, // ABGR dark translucent tint
+		}
+		data := windowCompositionAttribData{
+			attrib: wcaAccentPolicy,
+			data:   uintptr(unsafe.Pointer(&pol)),
+			size:   unsafe.Sizeof(pol),
+		}
+		procSetWindowCompositionAttribute.Call(hwnd, uintptr(unsafe.Pointer(&data)))
+	}
+}
+
+func trimWorkingSet() {
+	if procGetCurrentProcess.Find() != nil {
+		return
+	}
+	hProc, _, _ := procGetCurrentProcess.Call()
+	if hProc == 0 {
+		return
+	}
+	if procEmptyWorkingSet.Find() == nil {
+		procEmptyWorkingSet.Call(hProc)
+	}
+	if procSetProcessWorkingSet.Find() == nil {
+		minusOne := ^uintptr(0)
+		procSetProcessWorkingSet.Call(hProc, minusOne, minusOne)
+	}
+}
+
+func startWindowDrag(hwnd uintptr) {
+	procReleaseCapture.Call()
+	procSendMessageW.Call(hwnd, wmNcLButtonDown, htCaption, 0)
+}
+
+func getWindowRect(hwnd uintptr) rect {
+	var r rect
+	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	return r
+}

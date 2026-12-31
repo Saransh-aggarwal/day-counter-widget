@@ -1,0 +1,14 @@
+# Binaries and build outputs
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Temporary files
+*.tmp
+.DS_Store
+Thumbs.db
