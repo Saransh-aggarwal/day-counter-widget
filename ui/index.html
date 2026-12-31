@@ -28,6 +28,10 @@
       --field-bg: rgba(255, 255, 255, 0.1);
       --field-focus-bg: rgba(255, 255, 255, 0.16);
       --panel-divider: rgba(255, 255, 255, 0.14);
+      --frost-blur: 10px;
+      --frost-sat: 135%;
+      --grain-opacity: 0.05;
+      --sheen-alpha: 0.04;
       --mx: 50%;
       --my: 50%;
       --hover-opacity: 0;
@@ -54,11 +58,15 @@
       /* Matches native Windows 11 DWMWCP_ROUND (8px) flush with zero dark corner gap */
       border-radius: 8px;
       padding: 18px 20px 16px;
-      background: linear-gradient(
-        145deg,
-        rgba(var(--glass-r), var(--glass-g), var(--glass-b), var(--glass-alpha)),
-        rgba(var(--glass-r), var(--glass-g), var(--glass-b), min(0.96, calc(var(--glass-alpha) * 1.12)))
-      );
+      background:
+        linear-gradient(145deg, rgba(255, 255, 255, var(--sheen-alpha)), transparent 58%),
+        linear-gradient(
+          145deg,
+          rgba(var(--glass-r), var(--glass-g), var(--glass-b), var(--glass-alpha)),
+          rgba(var(--glass-r), var(--glass-g), var(--glass-b), min(0.96, calc(var(--glass-alpha) * 1.12)))
+        );
+      backdrop-filter: blur(var(--frost-blur)) saturate(var(--frost-sat));
+      -webkit-backdrop-filter: blur(var(--frost-blur)) saturate(var(--frost-sat));
       border: 1px solid var(--surface-border);
       box-shadow: inset 0 1px 0 var(--surface-inset);
       overflow: hidden;
@@ -67,6 +75,19 @@
       cursor: grab;
       color: var(--text-primary);
       transition: border-color 0.2s ease, color 0.2s ease, background 0.18s ease, padding 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    /* Static procedural matte/frosted glass grain (compositor-cached, 0% CPU) */
+    .glass-grain {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 0;
+      opacity: var(--grain-opacity);
+      mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+      background-size: 160px 160px;
     }
 
     /* Adaptive dark-ink mode when transparent over a bright desktop background */
@@ -92,7 +113,7 @@
       --panel-divider: rgba(15, 23, 42, 0.12);
     }
 
-    /* Completely clear floating mode when opacity is 0% */
+    /* Completely clear floating mode when opacity is 0% and frost is 0% */
     .widget.is-clear {
       background: transparent;
       border-color: transparent;
@@ -170,7 +191,7 @@
       opacity: 0;
     }
 
-    .widget > * {
+    .widget > *:not(.glass-grain) {
       position: relative;
       z-index: 1;
     }
@@ -850,6 +871,7 @@
 </head>
 <body>
   <div class="widget" id="widget" role="region" aria-label="Windows Day Counter Widget">
+    <div class="glass-grain" aria-hidden="true"></div>
     <div class="header">
       <div class="event-title-wrap">
         <span class="accent-dot" id="accentDot"></span>
@@ -894,7 +916,7 @@
       <div class="progress-fill" id="progressFill"></div>
     </div>
 
-    <div class="footer">
+    <div class="footer" id="footer">
       <div class="switcher">
         <button class="switch-btn" id="btnPrev" title="Previous event (Left Arrow)" aria-label="Previous event">
           <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
@@ -943,6 +965,13 @@
         <div class="slider-wrap">
           <input type="range" class="slider" id="opacitySlider" min="0" max="92" value="38" aria-label="Glass Opacity" />
           <span class="slider-val" id="opacityVal">38%</span>
+        </div>
+      </div>
+      <div class="setting-item">
+        <span>Glass Texture</span>
+        <div class="slider-wrap">
+          <input type="range" class="slider" id="frostSlider" min="0" max="100" value="40" aria-label="Clear to Matte Glass Texture" />
+          <span class="slider-val" id="frostVal">40%</span>
         </div>
       </div>
       <div class="setting-item">
@@ -995,6 +1024,7 @@
       const defaultState = {
         activeIndex: 0,
         opacity: 38,
+        glassFrost: 40,
         spotlight: false,
         locked: false,
         autoContrast: true,
@@ -1034,6 +1064,7 @@
           if (typeof parsed.locked !== "boolean") parsed.locked = false;
           if (typeof parsed.autoContrast !== "boolean") parsed.autoContrast = true;
           if (typeof parsed.opacity !== "number") parsed.opacity = 38;
+          if (typeof parsed.glassFrost !== "number") parsed.glassFrost = 40;
           return parsed;
         } catch {
           return structuredClone(defaultState);
@@ -1047,6 +1078,7 @@
             state: {
               activeIndex: state.activeIndex,
               opacity: state.opacity,
+              glassFrost: state.glassFrost,
               spotlight: state.spotlight,
               locked: state.locked,
               autoContrast: state.autoContrast,
@@ -1071,6 +1103,7 @@
       const targetDateEl = document.getElementById("targetDate");
       const timeSubEl = document.getElementById("timeSub");
       const progressFillEl = document.getElementById("progressFill");
+      const footerEl = document.getElementById("footer");
       const dotsEl = document.getElementById("dots");
       const eventCounterEl = document.getElementById("eventCounter");
 
@@ -1083,6 +1116,8 @@
       const unitChecksEl = document.getElementById("unitChecks");
       const opacitySlider = document.getElementById("opacitySlider");
       const opacityValEl = document.getElementById("opacityVal");
+      const frostSlider = document.getElementById("frostSlider");
+      const frostValEl = document.getElementById("frostVal");
       const toggleAutoContrast = document.getElementById("toggleAutoContrast");
       const toggleLocked = document.getElementById("toggleLocked");
       const toggleStartup = document.getElementById("toggleStartup");
@@ -1217,12 +1252,30 @@
         widget.classList.toggle("theme-light", useLightTheme);
       }
 
-      function applyOpacity(val) {
-        const clamped = Math.max(0, Math.min(92, val));
-        document.documentElement.style.setProperty("--glass-alpha", (clamped / 100).toFixed(2));
-        widget.classList.toggle("is-clear", clamped <= 0);
-        opacityValEl.textContent = clamped <= 0 ? "Clear" : `${clamped}%`;
+      function applyGlass() {
+        const op = Math.max(0, Math.min(92, state.opacity ?? 38));
+        const fr = Math.max(0, Math.min(100, state.glassFrost ?? 40));
+
+        document.documentElement.style.setProperty("--glass-alpha", (op / 100).toFixed(2));
+        document.documentElement.style.setProperty("--frost-blur", `${(fr * 0.28).toFixed(1)}px`);
+        document.documentElement.style.setProperty("--frost-sat", `${Math.round(100 + fr * 0.7)}%`);
+        document.documentElement.style.setProperty("--grain-opacity", (fr * 0.0014).toFixed(3));
+        document.documentElement.style.setProperty("--sheen-alpha", (fr * 0.0011).toFixed(3));
+
+        widget.classList.toggle("is-clear", op <= 0 && fr <= 0);
+        opacityValEl.textContent = op <= 0 ? "Clear" : `${op}%`;
+        frostValEl.textContent = fr <= 0 ? "Clear" : (fr >= 95 ? "Matte" : `${fr}%`);
         applyContrast();
+      }
+
+      function applyOpacity(val) {
+        state.opacity = Math.max(0, Math.min(92, val));
+        applyGlass();
+      }
+
+      function applyFrost(val) {
+        state.glassFrost = Math.max(0, Math.min(100, val));
+        applyGlass();
       }
 
       function computeBreakdown(target, now, units) {
@@ -1297,8 +1350,9 @@
         const accent = ev.color || COLORS[0];
         document.documentElement.style.setProperty("--accent", accent);
         document.documentElement.style.setProperty("--accent-soft", accent + "2e");
-        applyOpacity(state.opacity ?? 38);
+        applyGlass();
         opacitySlider.value = state.opacity ?? 38;
+        frostSlider.value = state.glassFrost ?? 40;
 
         toggleAutoContrast.checked = Boolean(state.autoContrast);
         toggleLocked.checked = Boolean(state.locked);
@@ -1366,21 +1420,24 @@
         const pct = diffDays <= 0 ? 1 : Math.min(0.96, Math.max(0.08, elapsed / totalSpan));
         progressFillEl.style.transform = `scaleX(${pct.toFixed(3)})`;
 
-        // Switcher dots & counter
-        dotsEl.innerHTML = "";
-        state.events.forEach((_, idx) => {
-          const dot = document.createElement("button");
-          dot.className = "dot-btn" + (idx === state.activeIndex ? " active" : "");
-          dot.setAttribute("aria-label", `Switch to event ${idx + 1}`);
-          dot.addEventListener("click", () => {
-            state.activeIndex = idx;
-            saveState();
-            render();
-          });
-          dotsEl.appendChild(dot);
-        });
-
+        // Switcher dots & counter (hidden entirely when only 1 event exists)
         const hasMultiple = state.events.length > 1;
+        dotsEl.innerHTML = "";
+        if (hasMultiple) {
+          state.events.forEach((_, idx) => {
+            const dot = document.createElement("button");
+            dot.className = "dot-btn" + (idx === state.activeIndex ? " active" : "");
+            dot.setAttribute("aria-label", `Switch to event ${idx + 1}`);
+            dot.addEventListener("click", () => {
+              state.activeIndex = idx;
+              saveState();
+              render();
+            });
+            dotsEl.appendChild(dot);
+          });
+        }
+
+        footerEl.style.display = hasMultiple ? "flex" : "none";
         btnDelete.style.display = hasMultiple ? "inline-flex" : "none";
         btnPrev.style.visibility = hasMultiple ? "visible" : "hidden";
         btnNext.style.visibility = hasMultiple ? "visible" : "hidden";
@@ -1533,8 +1590,12 @@
       });
 
       opacitySlider.addEventListener("input", (e) => {
-        state.opacity = Number(e.target.value);
-        applyOpacity(state.opacity);
+        applyOpacity(Number(e.target.value));
+        saveState();
+      });
+
+      frostSlider.addEventListener("input", (e) => {
+        applyFrost(Number(e.target.value));
         saveState();
       });
 

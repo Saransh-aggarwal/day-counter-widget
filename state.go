@@ -13,6 +13,10 @@ const (
 	MaxOpacity = 92
 	DefOpacity = 38
 
+	MinFrost = 0
+	MaxFrost = 100
+	DefFrost = 40
+
 	WidgetDefaultWidth  = 340
 	WidgetDefaultHeight = 200
 )
@@ -53,6 +57,7 @@ type WindowPos struct {
 type AppState struct {
 	ActiveIndex  int         `json:"activeIndex"`
 	Opacity      int         `json:"opacity"`
+	GlassFrost   int         `json:"glassFrost"`
 	Spotlight    bool        `json:"spotlight"`
 	Locked       bool        `json:"locked"`
 	AutoContrast bool        `json:"autoContrast"`
@@ -72,6 +77,7 @@ func DefaultState(now time.Time) AppState {
 	return AppState{
 		ActiveIndex:  0,
 		Opacity:      DefOpacity,
+		GlassFrost:   DefFrost,
 		Spotlight:    false,
 		Locked:       false,
 		AutoContrast: true,
@@ -105,12 +111,18 @@ func DefaultState(now time.Time) AppState {
 	}
 }
 
-// NormalizeState clamps opacity, ensures valid units/events/activeIndex.
+// NormalizeState clamps opacity and frost, ensures valid units/events/activeIndex.
 func NormalizeState(s *AppState, now time.Time) {
 	if s.Opacity < MinOpacity {
 		s.Opacity = MinOpacity
 	} else if s.Opacity > MaxOpacity {
 		s.Opacity = MaxOpacity
+	}
+
+	if s.GlassFrost < MinFrost {
+		s.GlassFrost = MinFrost
+	} else if s.GlassFrost > MaxFrost {
+		s.GlassFrost = MaxFrost
 	}
 
 	if !s.Units.Months && !s.Units.Weeks && !s.Units.Days && !s.Units.Hours {

@@ -362,11 +362,13 @@ func setImmersiveDarkMode(hwnd uintptr, dark bool) {
 	procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&v)), unsafe.Sizeof(v))
 }
 
-func applyAcrylicEffects(hwnd uintptr, opacity int) {
+func applyAcrylicEffects(hwnd uintptr, opacity, frost int) {
 	if procDwmExtendFrameIntoClientArea.Find() == nil {
 		m := margins{leftWidth: -1, rightWidth: -1, topHeight: -1, bottomHeight: -1}
 		procDwmExtendFrameIntoClientArea.Call(hwnd, uintptr(unsafe.Pointer(&m)))
 	}
+
+	useBlur := opacity > 0 || frost > 0
 
 	if procDwmSetWindowAttribute.Find() == nil {
 		corner := int32(dwmwcpRound)
@@ -377,7 +379,7 @@ func applyAcrylicEffects(hwnd uintptr, opacity int) {
 		procDwmSetWindowAttribute.Call(hwnd, dwmwaBorderColor, uintptr(unsafe.Pointer(&noBorder)), unsafe.Sizeof(noBorder))
 
 		backdrop := int32(dwmsbtTransientWindow)
-		if opacity <= 0 {
+		if !useBlur {
 			backdrop = int32(dwmsbtNone)
 		}
 		hr, _, _ := procDwmSetWindowAttribute.Call(hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), unsafe.Sizeof(backdrop))
@@ -389,8 +391,12 @@ func applyAcrylicEffects(hwnd uintptr, opacity int) {
 	// Fallback for Windows 10 / older Windows 11 builds
 	if procSetWindowCompositionAttribute.Find() == nil {
 		state := int32(accentEnableAcrylicBlurBehind)
-		alpha := uint32((opacity * 255) / 100)
-		if opacity <= 0 {
+		eff := opacity
+		if frost > eff {
+			eff = frost / 2
+		}
+		alpha := uint32((eff * 255) / 100)
+		if !useBlur {
 			state = int32(accentDisabled)
 			alpha = 0
 		}

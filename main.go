@@ -81,11 +81,11 @@ func (a *appController) pushBackgroundLuminance() {
 	})
 }
 
-func (a *appController) syncBackdropIfNeeded(opacity int) {
-	isZero := opacity <= 0
+func (a *appController) syncBackdropIfNeeded(opacity, frost int) {
+	isZero := opacity <= 0 && frost <= 0
 	if isZero != a.lastOpacityZero {
 		a.lastOpacityZero = isZero
-		applyAcrylicEffects(a.hwnd, opacity)
+		applyAcrylicEffects(a.hwnd, opacity, frost)
 	}
 }
 
@@ -124,7 +124,7 @@ func (a *appController) handleJSMessage(msg hostIncomingMessage) {
 			msg.State.Pos = a.state.Pos
 			NormalizeState(msg.State, time.Now())
 			a.state = *msg.State
-			a.syncBackdropIfNeeded(a.state.Opacity)
+			a.syncBackdropIfNeeded(a.state.Opacity, a.state.GlassFrost)
 			a.save()
 		}
 	case "drag":
@@ -325,7 +325,7 @@ func main() {
 		state:           st,
 		startupEnabled:  startupOn,
 		dpi:             96,
-		lastOpacityZero: st.Opacity <= 0,
+		lastOpacityZero: st.Opacity <= 0 && st.GlassFrost <= 0,
 	}
 
 	taskbarStr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
@@ -388,7 +388,7 @@ func main() {
 	}
 
 	setImmersiveDarkMode(hwnd, true)
-	applyAcrylicEffects(hwnd, st.Opacity)
+	applyAcrylicEffects(hwnd, st.Opacity, st.GlassFrost)
 	attachToDesktopOwner(hwnd)
 
 	procShowWindow.Call(hwnd, swShowNoActivate)

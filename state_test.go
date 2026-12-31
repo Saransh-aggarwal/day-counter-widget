@@ -33,6 +33,7 @@ func TestNormalizeState(t *testing.T) {
 	s := AppState{
 		ActiveIndex: 99,
 		Opacity:     -10,
+		GlassFrost:  -5,
 		Units:       UnitsConfig{},
 		Events:      nil,
 	}
@@ -40,6 +41,9 @@ func TestNormalizeState(t *testing.T) {
 
 	if s.Opacity != MinOpacity {
 		t.Errorf("expected opacity clamped to %d, got %d", MinOpacity, s.Opacity)
+	}
+	if s.GlassFrost != MinFrost {
+		t.Errorf("expected glassFrost clamped to %d, got %d", MinFrost, s.GlassFrost)
 	}
 	if !s.Units.Days {
 		t.Errorf("expected days fallback enabled when all units false")
@@ -52,10 +56,14 @@ func TestNormalizeState(t *testing.T) {
 	}
 
 	s.Opacity = 150
+	s.GlassFrost = 180
 	s.ActiveIndex = 50
 	NormalizeState(&s, now)
 	if s.Opacity != MaxOpacity {
 		t.Errorf("expected opacity clamped to %d, got %d", MaxOpacity, s.Opacity)
+	}
+	if s.GlassFrost != MaxFrost {
+		t.Errorf("expected glassFrost clamped to %d, got %d", MaxFrost, s.GlassFrost)
 	}
 	if s.ActiveIndex != len(s.Events)-1 {
 		t.Errorf("expected activeIndex clamped to %d, got %d", len(s.Events)-1, s.ActiveIndex)
@@ -63,9 +71,13 @@ func TestNormalizeState(t *testing.T) {
 
 	s.ActiveIndex = -5
 	s.Opacity = 0
+	s.GlassFrost = 0
 	NormalizeState(&s, now)
 	if s.Opacity != 0 {
 		t.Errorf("expected explicit zero opacity preserved, got %d", s.Opacity)
+	}
+	if s.GlassFrost != 0 {
+		t.Errorf("expected explicit zero glassFrost preserved, got %d", s.GlassFrost)
 	}
 	if s.ActiveIndex != 0 {
 		t.Errorf("expected negative activeIndex clamped to 0, got %d", s.ActiveIndex)
