@@ -2,6 +2,14 @@
 
 A lightweight, native Windows desktop countdown widget built with **Go + Win32 API + Edge WebView2** (`github.com/wailsapp/go-webview2`). It compiles to a single standalone executable with zero bundled browser runtime, uses native Windows Acrylic translucency, stays strictly on the desktop behind other windows, never appears in Alt+Tab / Win+Tab / Taskbar, and auto-starts on Windows sign-in.
 
+## Preview
+
+![Day Counter Widget on Windows Desktop](assets/desktop-overview.png)
+
+| Hover Controls & Reveal | Settings & Multi-Unit Breakdown | Spotlight Mode |
+| :---: | :---: | :---: |
+| ![Hover Controls](assets/hover-controls.png) | ![Settings Panel](assets/settings-panel.png) | ![Spotlight Mode](assets/spotlight-mode.png) |
+
 ## Features
 
 - **Desktop-only & Hidden from Tab Switchers**: Uses `WS_EX_TOOLWINDOW`, attaches as a child-owned window to `Progman` / `WorkerW` (`SHELLDLL_DefView`) to survive `Win+D` (Show Desktop), and forces `HWND_BOTTOM` on `WM_WINDOWPOSCHANGING` / `WM_ACTIVATE`.
